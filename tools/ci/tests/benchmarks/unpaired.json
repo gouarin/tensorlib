@@ -1,0 +1,9 @@
+{
+  "benchmarks": [
+    {"run_name": "expression_fixed<small>", "run_type": "iteration", "real_time": 100.0},
+    {"run_name": "expression_loop<small>", "run_type": "iteration", "real_time": 100.0},
+    {"run_name": "compound_fixed<big>", "run_type": "iteration", "real_time": 100.0},
+    {"run_name": "compound_flat<big>", "run_type": "iteration", "real_time": 100.0},
+    {"run_name": "renamed_loop<big>", "run_type": "iteration", "real_time": 100.0}
+  ]
+}

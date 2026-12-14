@@ -65,36 +65,49 @@ def median_times(report):
     return {name: statistics.median(values) for name, values in times.items()}
 
 
-def ratios(times, table, known):
-    """(case, ratio, limit) for each candidate benchmark with a reference."""
-    limit_of = {k["case"]: k["max_ratio"] for k in known if "max_ratio" in k}
-    for name, time in sorted(times.items()):
+def pairs(times, table):
+    """Candidate and reference benchmarks by case, and an error for each one without the other.
+
+    Other variants, such as `flat`, are left out."""
+    found = {table["candidate"]: {}, table["reference"]: {}}
+    for name in times:
         match = NAME.match(name)
-        if not match or match["variant"] != table["candidate"]:
-            continue
-        reference = f"{match['kernel']}_{table['reference']}<{match['case']}>"
-        if reference in times:
-            case = f"{match['kernel']}<{match['case']}>"
-            yield case, name, reference, time / times[reference], limit_of.get(case, table["max_ratio"])
+        if match and match["variant"] in found:
+            found[match["variant"]][f"{match['kernel']}<{match['case']}>"] = name
+    candidates, references = found[table["candidate"]], found[table["reference"]]
+    paired = {case: (candidates[case], references[case]) for case in sorted(candidates.keys() & references.keys())}
+    errors = [f"{candidates[case]} has no {table['reference']} version to compare with"
+              for case in sorted(candidates.keys() - references.keys())]
+    errors += [f"{references[case]} has no {table['candidate']} version to compare with"
+               for case in sorted(references.keys() - candidates.keys())]
+    return paired, errors
 
 
 def check_ratios(args, table, known):
     times = json_times(args.results) if args.results else run(args.executable)
+    paired, errors = pairs(times, table)
+    limit_of = {k["case"]: k["max_ratio"] for k in known if "max_ratio" in k}
     failing = []
-    for case, candidate, reference, ratio, limit in ratios(times, table, known):
+    for case, (candidate, reference) in paired.items():
+        ratio, limit = times[candidate] / times[reference], limit_of.get(case, table["max_ratio"])
         status = "ok" if ratio <= limit else "too slow"
         print(f"{case:32} {table['candidate']}/{table['reference']} = {ratio:5.2f}  (limit {limit:.2f})  {status}")
         if ratio > limit:
             failing.append((case, candidate, reference, limit))
+    print(f"{len(paired)} {table['candidate']} benchmarks compared with their {table['reference']} version")
     for attempt in range(2 if not args.results else 0):
         if not failing:
             break
         print(f"running again: {', '.join(case for case, *_ in failing)}")
         times = run(args.executable, [n for _, c, r, _ in failing for n in (c, r)])
         failing = [(case, c, r, limit) for case, c, r, limit in failing if times[c] / times[r] > limit]
-    for case, c, r, limit in failing:
-        print(f"error: {case}: {table['candidate']} is more than {limit:.2f} times slower than {table['reference']}", file=sys.stderr)
-    return 1 if failing else 0
+    if not paired:
+        errors.append(f"no {table['candidate']} benchmark was compared with a {table['reference']} version")
+    errors += [f"{case}: {table['candidate']} is more than {limit:.2f} times slower than {table['reference']}"
+               for case, _, _, limit in failing]
+    for error in errors:
+        print(f"error: {error}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 def json_times(path):

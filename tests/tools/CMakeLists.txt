@@ -35,7 +35,33 @@ if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
                 --limits "${fixtures}/benchmarks/limits.toml" --disassembly "${fixtures}/benchmarks/bench_demo.s")
     set_tests_properties(check_benchmarks.rejects_extra_call PROPERTIES
         PASS_REGULAR_EXPRESSION "kernel::expression_fixed<tl::fixed<double, 32ul> > calls tl::fixed<double, 32ul> tl::detail::elementwise")
-    set_tests_properties(check_benchmarks.rejects_slow_candidate check_benchmarks.rejects_extra_call PROPERTIES LABELS unit)
+    add_test(NAME check_benchmarks.accepts_paired_candidates
+        COMMAND Python3::Interpreter "${tools}/check_benchmarks.py" ratios bench_demo --compiler GNU
+                --limits "${fixtures}/benchmarks/limits.toml" --results "${fixtures}/benchmarks/paired.json")
+    set_tests_properties(check_benchmarks.accepts_paired_candidates PROPERTIES
+        PASS_REGULAR_EXPRESSION "1 fixed benchmarks compared with their loop version"
+        FAIL_REGULAR_EXPRESSION "error:")
+    # A check that compares nothing passes nothing: an empty report, or a benchmark whose
+    # pair was renamed or removed, is an error.
+    add_test(NAME check_benchmarks.rejects_empty_results
+        COMMAND Python3::Interpreter "${tools}/check_benchmarks.py" ratios bench_demo --compiler GNU
+                --limits "${fixtures}/benchmarks/limits.toml" --results "${fixtures}/benchmarks/empty.json")
+    set_tests_properties(check_benchmarks.rejects_empty_results PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: no fixed benchmark was compared with a loop version")
+    add_test(NAME check_benchmarks.rejects_candidate_without_reference
+        COMMAND Python3::Interpreter "${tools}/check_benchmarks.py" ratios bench_demo --compiler GNU
+                --limits "${fixtures}/benchmarks/limits.toml" --results "${fixtures}/benchmarks/unpaired.json")
+    set_tests_properties(check_benchmarks.rejects_candidate_without_reference PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: compound_fixed<big> has no loop version to compare with")
+    add_test(NAME check_benchmarks.rejects_reference_without_candidate
+        COMMAND Python3::Interpreter "${tools}/check_benchmarks.py" ratios bench_demo --compiler GNU
+                --limits "${fixtures}/benchmarks/limits.toml" --results "${fixtures}/benchmarks/unpaired.json")
+    set_tests_properties(check_benchmarks.rejects_reference_without_candidate PROPERTIES
+        PASS_REGULAR_EXPRESSION "error: renamed_loop<big> has no fixed version to compare with")
+    set_tests_properties(check_benchmarks.rejects_slow_candidate check_benchmarks.rejects_extra_call
+                         check_benchmarks.accepts_paired_candidates check_benchmarks.rejects_empty_results
+                         check_benchmarks.rejects_candidate_without_reference check_benchmarks.rejects_reference_without_candidate
+                         PROPERTIES LABELS unit)
 endif()
 
 # The facade check reads Clang's AST and needs Clang 16 or newer.

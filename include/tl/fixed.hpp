@@ -12,11 +12,28 @@
 
 namespace tl
 {
+    namespace detail
+    {
+        // The extents of a fixed or of a block of one: at least one axis, none empty.
+        template <std::size_t... N>
+        concept fixed_shape = sizeof...(N) >= 1 && ((N > 0) && ...);
+
+        // The element type of a view: a scalar, `const` for a read-only view.
+        template <class T>
+        concept view_element = scalar<std::remove_const_t<T>>;
+
+        // An index of an axis: any integer type but `bool`. Floating-point values are
+        // rejected rather than truncated.
+        template <class I>
+        concept index = std::integral<I> && !std::same_as<I, bool>;
+    }
+
     template <scalar T, std::size_t... N>
-        requires(sizeof...(N) >= 1 && ((N > 0) && ...))
+        requires detail::fixed_shape<N...>
     struct fixed;
 
-    template <class T, std::size_t... N>
+    template <detail::view_element T, std::size_t... N>
+        requires detail::fixed_shape<N...>
     class fixed_view;
 
     namespace detail
@@ -149,15 +166,16 @@ namespace tl
                                                std::make_index_sequence<(N * ...)>>;
 
         // Element or block at the leading indices `index...` of C-order storage of shape N...
-        template <std::size_t... N, class T, std::convertible_to<std::size_t>... I>
+        template <std::size_t... N, class T, index... I>
         constexpr decltype(auto) at(T* data, I... index) noexcept
         {
             constexpr std::array<std::size_t, sizeof...(N)> extents{N...};
+            std::size_t checked = 0;
+            (detail::check_index(index, extents[checked++]), ...);
             const std::array<std::size_t, sizeof...(I)> indices{static_cast<std::size_t>(index)...};
             std::size_t offset = 0;
             for (std::size_t axis = 0; axis < indices.size(); ++axis)
             {
-                detail::check_index(indices[axis], extents[axis]);
                 offset = (offset * extents[axis]) + indices[axis];
             }
             std::size_t block = 1;
@@ -192,6 +210,12 @@ namespace tl
 
         template <class A, class B>
         concept ordered_operands = equality_operands<A, B> && arithmetic_operands<A, B>;
+
+        // A fixed or a view whose elements can be written through: neither a const fixed nor
+        // a view of const elements. A const view of mutable elements qualifies.
+        template <class F>
+        concept writable_fixed = fixed_like<F>
+                              && !std::is_const_v<std::remove_pointer_t<decltype(std::declval<std::remove_reference_t<F>&>().data())>>;
 
         template <class A, class B>
         using result_of = value_of<std::conditional_t<fixed_like<A>, A, B>>;
@@ -289,7 +313,7 @@ namespace tl
      * @tparam N Extent of each axis: at least one axis, each extent at least 1.
      */
     template <scalar T, std::size_t... N>
-        requires(sizeof...(N) >= 1 && ((N > 0) && ...))
+        requires detail::fixed_shape<N...>
     struct fixed : private detail::fixed_storage_of<T, N...>
     {
         /**
@@ -327,12 +351,15 @@ namespace tl
          * returns a tl::fixed_view of the block those leading indices select: `m(1)` is row 1
          * of a matrix, and writing to it writes into `m`.
          *
-         * With `TL_ENABLE_ASSERTIONS` defined, an index past its extent aborts with a message.
+         * Indices are integers; floating-point values do not compile. A negative index, or
+         * one past its extent, is out of bounds: there is no counting from the end. With
+         * `TL_ENABLE_ASSERTIONS` defined it aborts with a message; in a constant expression
+         * it does not compile.
          *
-         * @param index One index per leading axis, from 1 to the rank.
+         * @param index One integer index per leading axis, from 1 to the rank.
          * @return `T&`, or a `tl::fixed_view<T, ...>` of the remaining axes.
          */
-        template <std::convertible_to<std::size_t>... I>
+        template <detail::index... I>
             requires(sizeof...(I) >= 1 && sizeof...(I) <= sizeof...(N))
         constexpr decltype(auto) operator()(I... index) & noexcept
         {
@@ -345,7 +372,7 @@ namespace tl
          * @param index One index per leading axis, from 1 to the rank.
          * @return `const T&`, or a `tl::fixed_view<const T, ...>` of the remaining axes.
          */
-        template <std::convertible_to<std::size_t>... I>
+        template <detail::index... I>
             requires(sizeof...(I) >= 1 && sizeof...(I) <= sizeof...(N))
         constexpr decltype(auto) operator()(I... index) const& noexcept
         {
@@ -358,7 +385,7 @@ namespace tl
          * @param index One index per axis.
          * @return A copy of the element.
          */
-        template <std::convertible_to<std::size_t>... I>
+        template <detail::index... I>
             requires(sizeof...(I) == sizeof...(N))
         constexpr T operator()(I... index) && noexcept
         {
@@ -366,7 +393,7 @@ namespace tl
         }
 
         /// A block of a temporary cannot be viewed: the view would dangle.
-        template <std::convertible_to<std::size_t>... I>
+        template <detail::index... I>
             requires(sizeof...(I) >= 1 && sizeof...(I) < sizeof...(N))
         void operator()(I... index) && = delete;
 
@@ -393,11 +420,12 @@ namespace tl
      * tl::fixed<double, 2> row = m(1);         // a copy: later writes to m do not reach it
      * @endcode
      *
-     * @tparam T Element type, `const`-qualified for a view of a const `fixed`, which is
-     *           read-only.
-     * @tparam N Extent of each axis of the block.
+     * @tparam T Element type, one of tl::scalar, `const`-qualified for a view of a const
+     *           `fixed`, which is read-only. No other qualifier is allowed.
+     * @tparam N Extent of each axis of the block: at least one axis, each extent at least 1.
      */
-    template <class T, std::size_t... N>
+    template <detail::view_element T, std::size_t... N>
+        requires detail::fixed_shape<N...>
     class fixed_view
     {
       public:
@@ -413,7 +441,7 @@ namespace tl
          * @param data First element of a block of shape `N...`, stored in C order.
          */
         constexpr explicit fixed_view(T* data) noexcept
-            : m_data(data)
+            : first(data)
         {
         }
 
@@ -437,16 +465,12 @@ namespace tl
             return assign(other);
         }
 
-        /**
-         * @brief Writes the elements of `other` into the block.
-         *
-         * @param other View of the same shape and element type.
-         * @return This view.
-         */
+        /// @brief Same as the copy assignment, which it calls. @return This view.
+        // Declared only because the rule of five requires it next to the copy assignment.
         constexpr fixed_view& operator=(fixed_view&& other) noexcept
             requires(!std::is_const_v<T>)
         {
-            return assign(other);
+            return *this = other;
         }
 
         /**
@@ -474,7 +498,7 @@ namespace tl
         {
             for (std::size_t i = 0; i < detail::product(shape()); ++i)
             {
-                m_data[i] = static_cast<T>(value);
+                first[i] = static_cast<T>(value);
             }
             return *this;
         }
@@ -488,7 +512,7 @@ namespace tl
         /// @brief The elements of the block in C order. @return Pointer to the first one.
         constexpr T* data() const noexcept
         {
-            return m_data;
+            return first;
         }
 
         /**
@@ -497,11 +521,11 @@ namespace tl
          * @param index One index per leading axis of the block.
          * @return `T&`, or a view of the remaining axes.
          */
-        template <std::convertible_to<std::size_t>... I>
+        template <detail::index... I>
             requires(sizeof...(I) >= 1 && sizeof...(I) <= sizeof...(N))
         constexpr decltype(auto) operator()(I... index) const noexcept
         {
-            return detail::at<N...>(m_data, index...);
+            return detail::at<N...>(first, index...);
         }
 
         /// @brief Copies the values the view refers to. @return A tl::fixed holding them.
@@ -510,7 +534,7 @@ namespace tl
             value_type copy{};
             for (std::size_t i = 0; i < detail::product(shape()); ++i)
             {
-                copy.elements[i] = m_data[i];
+                copy.elements[i] = first[i];
             }
             return copy;
         }
@@ -522,12 +546,12 @@ namespace tl
         {
             for (std::size_t i = 0; i < detail::product(shape()); ++i)
             {
-                m_data[i] = other.data()[i];
+                first[i] = other.data()[i];
             }
             return *this;
         }
 
-        T* m_data;
+        T* first;
     };
 
     /**
@@ -815,13 +839,14 @@ namespace tl
      *
      * Writes into a tl::fixed, or through a tl::fixed_view into the `fixed` it refers to.
      *
-     * @param target `fixed` or view with a numeric element type.
+     * @param target `fixed` or view with a numeric element type, whose elements can be
+     *               written: not a const `fixed`, nor a view of const elements.
      * @param operand `fixed` or view of the same shape and element type, or a scalar, which
      *                is converted to the element type and broadcast.
      * @return `target`.
      */
     template <class A, class B>
-        requires detail::fixed_like<A> && detail::arithmetic_operands<A, B>
+        requires detail::writable_fixed<A> && detail::arithmetic_operands<A, B>
     TL_ALWAYS_INLINE constexpr A&& operator+=(A&& target, const B& operand) noexcept
     {
         detail::update(
@@ -839,13 +864,14 @@ namespace tl
      *
      * Writes into a tl::fixed, or through a tl::fixed_view into the `fixed` it refers to.
      *
-     * @param target `fixed` or view with a numeric element type.
+     * @param target `fixed` or view with a numeric element type, whose elements can be
+     *               written: not a const `fixed`, nor a view of const elements.
      * @param operand `fixed` or view of the same shape and element type, or a scalar, which
      *                is converted to the element type and broadcast.
      * @return `target`.
      */
     template <class A, class B>
-        requires detail::fixed_like<A> && detail::arithmetic_operands<A, B>
+        requires detail::writable_fixed<A> && detail::arithmetic_operands<A, B>
     TL_ALWAYS_INLINE constexpr A&& operator-=(A&& target, const B& operand) noexcept
     {
         detail::update(
@@ -863,13 +889,14 @@ namespace tl
      *
      * Writes into a tl::fixed, or through a tl::fixed_view into the `fixed` it refers to.
      *
-     * @param target `fixed` or view with a numeric element type.
+     * @param target `fixed` or view with a numeric element type, whose elements can be
+     *               written: not a const `fixed`, nor a view of const elements.
      * @param operand `fixed` or view of the same shape and element type, or a scalar, which
      *                is converted to the element type and broadcast.
      * @return `target`.
      */
     template <class A, class B>
-        requires detail::fixed_like<A> && detail::arithmetic_operands<A, B>
+        requires detail::writable_fixed<A> && detail::arithmetic_operands<A, B>
     TL_ALWAYS_INLINE constexpr A&& operator*=(A&& target, const B& operand) noexcept
     {
         detail::update(
@@ -887,13 +914,14 @@ namespace tl
      *
      * Writes into a tl::fixed, or through a tl::fixed_view into the `fixed` it refers to.
      *
-     * @param target `fixed` or view with a numeric element type.
+     * @param target `fixed` or view with a numeric element type, whose elements can be
+     *               written: not a const `fixed`, nor a view of const elements.
      * @param operand `fixed` or view of the same shape and element type, or a scalar, which
      *                is converted to the element type and broadcast.
      * @return `target`.
      */
     template <class A, class B>
-        requires detail::fixed_like<A> && detail::arithmetic_operands<A, B>
+        requires detail::writable_fixed<A> && detail::arithmetic_operands<A, B>
     TL_ALWAYS_INLINE constexpr A&& operator/=(A&& target, const B& operand) noexcept
     {
         detail::update(

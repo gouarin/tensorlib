@@ -43,6 +43,16 @@ namespace
     static_assert(std::is_same_v<decltype(r6(1, 0)), tl::fixed_view<const int, 2, 1, 2, 3>>);
     static_assert((r6 + 1)(1, 0, 1, 0, 1, 2) == 24);
 
+    // Indices are integers of any type but bool; floating-point values are not truncated.
+    template <class F, class... I>
+    concept indexable = requires(F x, I... index) { x(index...); };
+
+    static_assert(indexable<const mat2&, int, std::size_t> && indexable<mat2&, std::int8_t, unsigned>);
+    static_assert(!indexable<const mat2&, double, double>);
+    static_assert(!indexable<mat2&, float>);
+    static_assert(!indexable<const mat2&, bool, int>);
+    static_assert(!indexable<tl::fixed_view<double, 2>, double>);
+
     // Construction
 
     template <class F, class... A>
@@ -105,6 +115,39 @@ namespace
     }
 
     static_assert(compound() == vec3{1.5, 3.5, 5.5});
+
+    // Compound assignment needs elements it can write: not a const fixed, nor a view of
+    // const elements. A const view of mutable elements still writes into its fixed.
+    template <class A, class B>
+    concept compound_assignable = requires(A&& x, B y) {
+        std::forward<A>(x) += y;
+        std::forward<A>(x) -= y;
+        std::forward<A>(x) *= y;
+        std::forward<A>(x) /= y;
+    };
+
+    template <class A, class B>
+    concept no_compound_assignment = !requires(A&& x, B y) { std::forward<A>(x) += y; } && !requires(A&& x, B y) {
+        std::forward<A>(x) -= y;
+    } && !requires(A&& x, B y) { std::forward<A>(x) *= y; } && !requires(A&& x, B y) { std::forward<A>(x) /= y; };
+
+    static_assert(compound_assignable<vec3&, double> && compound_assignable<vec3&, vec3>);
+    static_assert(compound_assignable<tl::fixed_view<double, 2>, double>);
+    static_assert(compound_assignable<const tl::fixed_view<double, 2>&, tl::fixed<double, 2>>);
+    static_assert(no_compound_assignment<const vec3&, double>);
+    static_assert(no_compound_assignment<const vec3&, vec3>);
+    static_assert(no_compound_assignment<tl::fixed_view<const double, 2>, double>);
+    static_assert(no_compound_assignment<const tl::fixed_view<const double, 2>&, tl::fixed<double, 2>>);
+
+    constexpr mat2 add_through_const_view()
+    {
+        mat2 r{1., 2., 3., 4.};
+        const auto row = r(1);
+        row += 1.;
+        return r;
+    }
+
+    static_assert(add_through_const_view() == mat2{1., 2., 4., 5.});
 
     // Operands must have the same shape and element type, and booleans do no arithmetic.
     template <class A, class B>
@@ -170,8 +213,21 @@ namespace
 
     static_assert(views_share_elements()(1, 0) == 5.);
 
+    // A view has the shape of a block of a fixed and a scalar element type, `const` or not.
+    template <class T, std::size_t... N>
+    concept valid_view = requires { typename tl::fixed_view<T, N...>; };
+
+    static_assert(valid_view<double, 2> && valid_view<const std::int32_t, 2, 3>);
+    static_assert(!valid_view<double>);
+    static_assert(!valid_view<double, 0>);
+    static_assert(!valid_view<double, 2, 0>);
+    static_assert(!valid_view<volatile double, 2>);
+    static_assert(!valid_view<const volatile double, 2>);
+    static_assert(!valid_view<vec3, 2>);
+
     // A view of a const fixed is read-only, and a temporary cannot be viewed.
     static_assert(!std::is_assignable_v<tl::fixed_view<const double, 2>, tl::fixed<double, 2>>);
+    static_assert(!std::is_assignable_v<tl::fixed_view<const double, 2>, double>);
     template <class F>
     concept viewable_temporary = requires(F x) { std::move(x)(0); };
     static_assert(!viewable_temporary<mat2>);
@@ -208,6 +264,9 @@ TEST(fixed, checks_indices_with_assertions)
     mat2 r{};
     const std::size_t out = 2;
     EXPECT_DEATH(static_cast<void>(r(out, 0)), "index 2 is out of bounds for an extent of 2");
+    const int negative = -1;
+    EXPECT_DEATH(static_cast<void>(r(0, negative)), "index -1 is out of bounds for an extent of 2");
+    EXPECT_DEATH(static_cast<void>(r(negative)), "index -1 is out of bounds for an extent of 2");
 #else
     GTEST_SKIP() << "built without TL_ENABLE_ASSERTIONS";
 #endif
