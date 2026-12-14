@@ -465,7 +465,12 @@ namespace tl
             return assign(other);
         }
 
-        /// @brief Same as the copy assignment, which it calls. @return This view.
+        /**
+         * @brief Writes the elements of `other` into the block, as the copy assignment does.
+         *
+         * @param other View of the same shape and element type.
+         * @return This view.
+         */
         // Declared only because the rule of five requires it next to the copy assignment.
         constexpr fixed_view& operator=(fixed_view&& other) noexcept
             requires(!std::is_const_v<T>)
