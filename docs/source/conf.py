@@ -52,6 +52,9 @@ breathe_show_include = False
 
 # The C++ domain cannot resolve the namespace `tl` itself in signatures.
 nitpick_ignore = [("cpp:identifier", "tl")]
+# Constrained template parameters name concepts of tl::detail, such as `detail::index`,
+# which Doxygen leaves out of the interface on purpose.
+nitpick_ignore_regex = [("cpp:identifier", r"detail(::\w+)*")]
 
 # Every page is written in MyST Markdown.
 source_suffix = {".md": "markdown"}
