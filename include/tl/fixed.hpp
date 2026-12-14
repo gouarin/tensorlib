@@ -411,6 +411,9 @@ namespace tl
      * - Copying a view gives another view of the same elements.
      * - Assigning to a view writes the elements: from a `fixed` or a view of the same shape
      *   and element type, or from a scalar, which fills the block.
+     * - `const` applies to the view, not to the elements: like indexing and compound
+     *   assignment, assignment writes through a const view. Only a view of const elements,
+     *   `fixed_view<const T, ...>`, is read-only.
      * - Converting a view to tl::fixed copies the values.
      *
      * @code
@@ -458,8 +461,9 @@ namespace tl
          * @param other View of the same shape and element type.
          * @return This view.
          */
-        // Self-assignment copies each element onto itself, which is harmless.
-        constexpr fixed_view& operator=(const fixed_view& other) noexcept // NOLINT(bugprone-unhandled-self-assignment)
+        // Self-assignment copies each element onto itself, which is harmless. `const`: the
+        // assignment writes the elements and leaves the view itself unchanged.
+        constexpr const fixed_view& operator=(const fixed_view& other) const noexcept // NOLINT(bugprone-unhandled-self-assignment)
             requires(!std::is_const_v<T>)
         {
             return assign(other);
@@ -472,7 +476,7 @@ namespace tl
          * @return This view.
          */
         // Declared only because the rule of five requires it next to the copy assignment.
-        constexpr fixed_view& operator=(fixed_view&& other) noexcept
+        constexpr const fixed_view& operator=(fixed_view&& other) const noexcept
             requires(!std::is_const_v<T>)
         {
             return *this = other;
@@ -486,7 +490,7 @@ namespace tl
          */
         template <class F>
             requires(!std::is_const_v<T> && detail::same_fixed<F, fixed_view>)
-        constexpr fixed_view& operator=(const F& other) noexcept
+        constexpr const fixed_view& operator=(const F& other) const noexcept
         {
             return assign(other);
         }
@@ -499,7 +503,7 @@ namespace tl
          */
         template <class S>
             requires(std::is_arithmetic_v<S> && !std::is_const_v<T>)
-        constexpr fixed_view& operator=(S value) noexcept
+        constexpr const fixed_view& operator=(S value) const noexcept
         {
             for (std::size_t i = 0; i < detail::product(shape()); ++i)
             {
@@ -547,7 +551,7 @@ namespace tl
       private:
 
         template <class F>
-        constexpr fixed_view& assign(const F& other) noexcept
+        constexpr const fixed_view& assign(const F& other) const noexcept
         {
             for (std::size_t i = 0; i < detail::product(shape()); ++i)
             {

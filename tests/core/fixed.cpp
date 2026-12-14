@@ -149,6 +149,30 @@ namespace
 
     static_assert(add_through_const_view() == mat2{1., 2., 4., 5.});
 
+    // Assignment follows the same rule: it writes through a const view of mutable elements,
+    // from a scalar, a fixed or another view, and never through a view of const elements.
+    using row_view = tl::fixed_view<double, 2>;
+    static_assert(std::is_assignable_v<const row_view&, double>);
+    static_assert(std::is_assignable_v<const row_view&, tl::fixed<double, 2>>);
+    static_assert(std::is_assignable_v<const row_view&, row_view>);
+    static_assert(std::is_assignable_v<const row_view&, const row_view&>);
+    static_assert(std::is_assignable_v<const row_view&, tl::fixed_view<const double, 2>>);
+    static_assert(!std::is_assignable_v<const tl::fixed_view<const double, 2>&, double>);
+    static_assert(!std::is_assignable_v<const tl::fixed_view<const double, 2>&, tl::fixed<double, 2>>);
+
+    constexpr mat2 assign_through_const_views()
+    {
+        mat2 r{1., 2., 3., 4.};
+        const auto first_row  = r(0);
+        const auto second_row = r(1);
+        first_row             = 0.;
+        second_row            = tl::fixed<double, 2>{5., 6.};
+        first_row             = second_row;
+        return r;
+    }
+
+    static_assert(assign_through_const_views() == mat2{5., 6., 5., 6.});
+
     // Operands must have the same shape and element type, and booleans do no arithmetic.
     template <class A, class B>
     concept addable = requires(A x, B y) { x + y; };

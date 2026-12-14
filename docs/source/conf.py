@@ -50,11 +50,15 @@ breathe_default_members = ("members",)
 # point to the internal layout.
 breathe_show_include = False
 
-# The C++ domain cannot resolve the namespace `tl` itself in signatures.
-nitpick_ignore = [("cpp:identifier", "tl")]
-# Constrained template parameters name concepts of tl::detail, such as `detail::index`,
-# which Doxygen leaves out of the interface on purpose.
-nitpick_ignore_regex = [("cpp:identifier", r"detail(::\w+)*")]
+# The C++ domain cannot resolve the namespace `tl` itself in signatures, nor the two
+# concepts of tl::detail that constrain template parameters of fixed and fixed_view:
+# Doxygen leaves tl::detail out of the interface on purpose.
+nitpick_ignore = [
+    ("cpp:identifier", "tl"),
+    ("cpp:identifier", "detail"),
+    ("cpp:identifier", "detail::index"),
+    ("cpp:identifier", "detail::view_element"),
+]
 
 # Every page is written in MyST Markdown.
 source_suffix = {".md": "markdown"}
